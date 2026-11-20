@@ -110,3 +110,46 @@ test('a remembered key can be exported and imported', async () => {
     assert.equal(typeof saved, 'string');
     assert.equal(await decryptWithKey(await importKey(saved), payload), SAMPLE);
 });
+
+// --- 手元で使う暗号化の道具（tools/encrypt-timer.mjs）---
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+const tool = () => import('../tools/encrypt-timer.mjs');
+const TEST_ONLY_PASSWORD = 'test-only-password';
+
+test('encryptFile writes a payload that decrypts back to the input', async () => {
+    const { encryptFile } = await tool();
+    const { deriveKey, decryptWithKey } = await lock();
+    const dir = mkdtempSync(join(tmpdir(), 'lock-'));
+    try {
+        const inPath = join(dir, 'in.html');
+        const outPath = join(dir, 'out.json');
+        writeFileSync(inPath, SAMPLE);
+        await encryptFile({ inPath, outPath, password: 'pw', iter: 1000 });
+        const payload = JSON.parse(readFileSync(outPath, 'utf8'));
+        assert.equal(await decryptWithKey(await deriveKey('pw', payload), payload), SAMPLE);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('encryptFile explains a missing input file', async () => {
+    const { encryptFile } = await tool();
+    await assert.rejects(
+        encryptFile({ inPath: join(tmpdir(), 'no-such-file.html'), outPath: join(tmpdir(), 'x.json'), password: 'pw', iter: 1000 }),
+        /見つかりません/,
+    );
+});
+
+test('the published payload is strong and not a test build', async (t) => {
+    const path = join(TIMER_DIR, 'payload.json');
+    if (!existsSync(path)) {
+        t.skip('no published payload yet');
+        return;
+    }
+    const { deriveKey, decryptWithKey, DEFAULT_ITER } = await lock();
+    const payload = JSON.parse(readFileSync(path, 'utf8'));
+    assert.ok(payload.iter >= DEFAULT_ITER, 'payload must use the full iteration count');
+    await assert.rejects(async () => decryptWithKey(await deriveKey(TEST_ONLY_PASSWORD, payload), payload),
+        'payload must not open with the test-only password');
+});
