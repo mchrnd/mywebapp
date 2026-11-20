@@ -1,0 +1,67 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+// 手元だけに置くフォルダー（private/）の中身が、公開されるファイルに混ざらないことを確かめる。
+// このテスト自体にも中身の文言は書かない（比べる文字列は、実行時に手元のファイルから読む）
+const SITE = fileURLToPath(new URL('../', import.meta.url));
+const PRIVATE_SOURCE = join(SITE, 'private', 'game.html');
+const TIMER_DIR = join(SITE, 'timer');
+// timer/ に置いてよいファイル（暗号化したデータと、それを開く入口だけ）
+const TIMER_FILES = [
+    'index.html',
+    'lock.js',
+    'payload.json',
+    'manifest.webmanifest',
+    'icons/icon-192.png',
+    'icons/icon-512.png',
+    'icons/maskable-512.png',
+    'icons/apple-touch-icon.png',
+];
+
+const git = (...args) => execFileSync('git', args, { cwd: SITE, encoding: 'utf8' });
+const trackedFiles = () => git('ls-files', '-z').split('\0').filter(Boolean);
+function listFiles(dir) {
+    if (!existsSync(dir)) return [];
+    return readdirSync(dir).flatMap((name) => {
+        const full = join(dir, name);
+        return statSync(full).isDirectory() ? listFiles(full) : [full];
+    });
+}
+const timerFiles = () => listFiles(TIMER_DIR).map((p) => relative(TIMER_DIR, p).replaceAll('\\', '/'));
+
+test('the private folder is ignored by git', () => {
+    const lines = readFileSync(join(SITE, '.gitignore'), 'utf8').split(/\r?\n/).map((l) => l.trim());
+    assert.ok(lines.includes('private/'), '.gitignore must list private/');
+});
+
+test('nothing under private/ is tracked', () => {
+    assert.equal(git('ls-files', 'private').trim(), '');
+});
+
+test('only the expected files are published under timer/', () => {
+    for (const file of timerFiles()) assert.ok(TIMER_FILES.includes(file), `unexpected file timer/${file}`);
+});
+
+test('no long line of the private source appears in a published file', (t) => {
+    if (!existsSync(PRIVATE_SOURCE)) {
+        t.skip('no local private source');
+        return;
+    }
+    const lines = [...new Set(readFileSync(PRIVATE_SOURCE, 'utf8').split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter((l) => l.replace(/\s/g, '').length >= 30))];
+    const published = new Set([
+        ...trackedFiles().map((f) => join(SITE, f)),
+        ...listFiles(TIMER_DIR),
+    ]);
+    for (const file of published) {
+        if (!existsSync(file) || /\.(png|jpe?g|ico|webp)$/i.test(file)) continue;
+        const text = readFileSync(file, 'utf8');
+        const leaked = lines.find((l) => text.includes(l));
+        assert.equal(leaked, undefined, `${relative(SITE, file)} contains a line of the private source`);
+    }
+});
