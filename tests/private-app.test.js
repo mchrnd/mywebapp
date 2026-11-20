@@ -65,3 +65,48 @@ test('no long line of the private source appears in a published file', (t) => {
         assert.equal(leaked, undefined, `${relative(SITE, file)} contains a line of the private source`);
     }
 });
+
+// --- 暗号化の部品（timer/lock.js）---
+const lock = () => import('../timer/lock.js');
+const bytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+const SAMPLE = '<!doctype html><p>テスト 🎈 本文</p>';
+
+test('encryptText and decryptWithKey round-trip the text', async () => {
+    const { encryptText, deriveKey, decryptWithKey } = await lock();
+    const payload = await encryptText('pw', SAMPLE, { iter: 1000 });
+    assert.equal(await decryptWithKey(await deriveKey('pw', payload), payload), SAMPLE);
+});
+
+test('a wrong password cannot decrypt', async () => {
+    const { encryptText, deriveKey, decryptWithKey } = await lock();
+    const payload = await encryptText('pw', SAMPLE, { iter: 1000 });
+    await assert.rejects(async () => decryptWithKey(await deriveKey('wrong', payload), payload));
+});
+
+test('each encryption uses a new salt and iv', async () => {
+    const { encryptText } = await lock();
+    const a = await encryptText('pw', SAMPLE, { iter: 1000 });
+    const b = await encryptText('pw', SAMPLE, { iter: 1000 });
+    assert.notEqual(a.salt, b.salt);
+    assert.notEqual(a.iv, b.iv);
+    assert.notEqual(a.data, b.data);
+});
+
+test('the payload has the agreed shape and a strong default', async () => {
+    const { encryptText, DEFAULT_ITER } = await lock();
+    assert.equal(DEFAULT_ITER, 600000);
+    const p = await encryptText('pw', SAMPLE, { iter: 1000 });
+    assert.equal(p.v, 1);
+    assert.equal(p.kdf, 'PBKDF2-SHA256');
+    assert.equal(p.iter, 1000);
+    assert.equal(bytes(p.salt).length, 16);
+    assert.equal(bytes(p.iv).length, 12);
+});
+
+test('a remembered key can be exported and imported', async () => {
+    const { encryptText, deriveKey, decryptWithKey, exportKey, importKey } = await lock();
+    const payload = await encryptText('pw', SAMPLE, { iter: 1000 });
+    const saved = await exportKey(await deriveKey('pw', payload));
+    assert.equal(typeof saved, 'string');
+    assert.equal(await decryptWithKey(await importKey(saved), payload), SAMPLE);
+});
