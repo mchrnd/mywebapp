@@ -46,5 +46,46 @@ test('the service worker only falls back to the offline page for navigations', (
     assert.ok(existsSync(new URL('offline.html', SITE)));
     assert.match(sw, /'offline\.html'/);
     assert.match(sw, /request\.mode !== 'navigate'/, 'other requests go straight to the network');
-    assert.doesNotMatch(sw, /cache\.put|cache\.add\(/, 'pages are not cached, so updates appear right away');
+    // timer/ だけは電波なしでも開けるよう保存する（下のテスト）。それ以外のページは保存しない
+    const outsideTimer = sw.replace(/function timerNetworkFirst[\s\S]*?\n}\n/, '');
+    assert.doesNotMatch(outsideTimer, /cache\.put/, 'other pages are not cached, so updates appear right away');
+});
+
+// --- 鍵付きのページ（timer/）：別のアプリとして追加でき、電波がなくても開ける ---
+test('the locked page has its own install manifest', () => {
+    const m = JSON.parse(read('timer/manifest.webmanifest'));
+    assert.equal(m.name, 'タイマー');
+    assert.equal(m.id, './');
+    assert.equal(m.start_url, './');
+    assert.equal(m.scope, './');
+    assert.equal(m.display, 'standalone');
+    const sizes = m.icons.map((i) => `${i.sizes}:${i.purpose || 'any'}`);
+    for (const need of ['192x192:any', '512x512:any', '512x512:maskable']) assert.ok(sizes.includes(need), `icon ${need}`);
+    for (const icon of m.icons) assert.ok(existsSync(new URL(`timer/${icon.src}`, SITE)), `${icon.src} exists`);
+});
+
+test('the locked page entry links its manifest, hides from search and registers the service worker', () => {
+    const html = read('timer/index.html');
+    assert.match(html, /<link rel="manifest" href="manifest\.webmanifest">/);
+    assert.match(html, /<link rel="apple-touch-icon" href="icons\/apple-touch-icon\.png">/);
+    assert.match(html, /<meta name="robots" content="noindex">/);
+    assert.match(html, /serviceWorker\.register\('\.\.\/sw\.js'\)/);
+    assert.match(html, /from '\.\/lock\.js'/);
+    assert.doesNotMatch(html, /https?:\/\//, 'no external resources');
+});
+
+test('the locked page is not linked from the shared app', () => {
+    assert.doesNotMatch(read('index.html'), /timer/);
+    assert.doesNotMatch(read('manifest.webmanifest'), /timer/);
+});
+
+test('the service worker caches only the locked page, network first', () => {
+    const sw = read('sw.js');
+    assert.match(sw, /'mywebapp-timer-v1'/);
+    for (const file of ['timer/', 'timer/index.html', 'timer/lock.js', 'timer/payload.json', 'timer/manifest.webmanifest', 'timer/icons/icon-192.png']) {
+        assert.ok(sw.includes(`'${file}'`), `${file} is saved on install`);
+    }
+    assert.equal((sw.match(/cache\.put\(/g) || []).length, 1, 'pages are saved in one place only');
+    assert.match(sw, /isTimer\(/, 'saving is limited to the locked page');
+    assert.match(sw, /TIMER_CACHE/, 'activate keeps the locked page cache');
 });

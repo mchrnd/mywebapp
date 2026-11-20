@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex">
+    <meta name="theme-color" content="#334155">
+    <title>タイマー</title>
+    <link rel="manifest" href="manifest.webmanifest">
+    <link rel="icon" type="image/png" href="icons/icon-192.png">
+    <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+    <style>
+        :root { color-scheme: light dark; }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 16px;
+            font-family: system-ui, sans-serif; background: #f1f5f9; color: #0f172a;
+        }
+        main { width: 100%; max-width: 320px; }
+        h1 { font-size: 1.25rem; text-align: center; margin: 0 0 16px; }
+        form { display: grid; gap: 12px; }
+        input[type="password"] {
+            width: 100%; padding: 12px; font-size: 1rem; border-radius: 10px;
+            border: 1px solid #cbd5e1; background: #fff; color: inherit;
+        }
+        label { display: flex; align-items: center; gap: 8px; font-size: 0.9rem; }
+        button {
+            padding: 12px; font-size: 1rem; border: 0; border-radius: 10px;
+            background: #334155; color: #fff;
+        }
+        button:disabled { opacity: 0.6; }
+        #msg { min-height: 1.4em; margin: 0; font-size: 0.9rem; text-align: center; color: #b91c1c; }
+        #msg.info { color: #475569; }
+        @media (prefers-color-scheme: dark) {
+            body { background: #0f172a; color: #e2e8f0; }
+            input[type="password"] { background: #1e293b; border-color: #475569; }
+            button { background: #64748b; }
+            #msg { color: #fca5a5; }
+            #msg.info { color: #94a3b8; }
+        }
+    </style>
+</head>
+<body>
+    <main>
+        <h1>タイマー</h1>
+        <form id="form" hidden>
+            <input id="pw" type="password" autocomplete="current-password" placeholder="パスワード" aria-label="パスワード" required>
+            <label><input id="remember" type="checkbox"> この端末で覚える</label>
+            <button id="open" type="submit">開く</button>
+        </form>
+        <p id="msg" class="info" role="status">読み込み中…</p>
+    </main>
+    <script type="module">
+        import { deriveKey, decryptWithKey, exportKey, importKey } from './lock.js';
+
+        // 覚えた鍵（パスワードではない）。どの暗号化データの鍵かを salt で見分ける
+        const KEY = 'timer.key';
+        const form = document.getElementById('form');
+        const pw = document.getElementById('pw');
+        const remember = document.getElementById('remember');
+        const openButton = document.getElementById('open');
+        const msg = document.getElementById('msg');
+
+        const say = (text, info = false) => { msg.textContent = text; msg.className = info ? 'info' : ''; };
+        const loadSaved = () => { try { return JSON.parse(localStorage.getItem(KEY)); } catch { return null; } };
+        const save = (value) => { try { localStorage.setItem(KEY, JSON.stringify(value)); } catch { /* 保存できなくても開く */ } };
+        const forget = () => { try { localStorage.removeItem(KEY); } catch { /* なにもしない */ } };
+
+        // 復号した本体を、このページ自身として表示する（iframe にはしない）
+        function show(html) {
+            document.open();
+            document.write(html);
+            document.close();
+        }
+
+        function askPassword() {
+            form.hidden = false;
+            say('');
+            pw.focus();
+        }
+
+        async function start() {
+            let payload;
+            try {
+                const res = await fetch('payload.json', { cache: 'no-cache' });
+                if (!res.ok) throw new Error(String(res.status));
+                payload = await res.json();
+            } catch {
+                say('データを読み込めませんでした');
+                return;
+            }
+
+            const saved = loadSaved();
+            if (saved && saved.salt === payload.salt && saved.key) {
+                try {
+                    show(await decryptWithKey(await importKey(saved.key), payload));
+                    return;
+                } catch {
+                    forget(); // 暗号化し直した・壊れたなど。聞き直す
+                }
+            } else if (saved) {
+                forget();
+            }
+            askPassword();
+
+            form.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                openButton.disabled = true;
+                say('確認中…', true);
+                try {
+                    const key = await deriveKey(pw.value, payload);
+                    const html = await decryptWithKey(key, payload);
+                    if (remember.checked) save({ salt: payload.salt, key: await exportKey(key) });
+                    show(html);
+                } catch {
+                    say('パスワードが違います');
+                    pw.select();
+                    openButton.disabled = false;
+                }
+            });
+        }
+
+        start();
+    </script>
+    <script>
+        if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.register('../sw.js').catch((err) => console.warn('Service Worker を登録できません', err));
+        }
+    </script>
+</body>
+</html>
