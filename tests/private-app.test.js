@@ -53,7 +53,9 @@ test('no long line of the private source appears in a published file', (t) => {
     }
     const lines = [...new Set(readFileSync(PRIVATE_SOURCE, 'utf8').split(/\r?\n/)
         .map((l) => l.trim())
-        .filter((l) => l.replace(/\s/g, '').length >= 30))];
+        .filter((l) => l.replace(/\s/g, '').length >= 30)
+        // <meta> や <link> だけの行は、どのページにもある設定の行なので比べない
+        .filter((l) => !/^<(meta|link)\b[^>]*>$/i.test(l)))];
     const published = new Set([
         ...trackedFiles().map((f) => join(SITE, f)),
         ...listFiles(TIMER_DIR),
