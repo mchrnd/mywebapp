@@ -74,8 +74,11 @@ test('the locked page entry links its manifest, hides from search and registers 
     assert.doesNotMatch(html, /https?:\/\//, 'no external resources');
 });
 
-test('the locked page is not linked from the shared app', () => {
-    assert.doesNotMatch(read('index.html'), /timer/);
+// トップページ（アプリ一覧）からは、中身のわからない名前「タイマー」でだけリンクする
+test('the top page lists the locked page under a neutral name', () => {
+    const card = read('index.html').match(/<a href="timer\/"[\s\S]*?<\/a>/)?.[0];
+    assert.ok(card, 'the top page links timer/');
+    assert.match(card, /タイマー/);
     assert.doesNotMatch(read('manifest.webmanifest'), /timer/);
 });
 
