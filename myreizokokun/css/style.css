@@ -29,6 +29,18 @@ body {
     box-shadow: 0 0 0 2px var(--ring);
 }
 
+/* 賞味期限：ダブルタップ／ダブルクリックでその場編集できる目印 */
+.expiry-date {
+    display: inline-block;
+    padding: 0.25rem 0;
+    cursor: pointer;
+    touch-action: manipulation; /* ダブルタップでの拡大を止める */
+    user-select: none;
+    -webkit-user-select: none;
+    text-decoration: underline dotted #94a3b8;
+    text-underline-offset: 3px;
+}
+
 .safe-top {
     padding-top: env(safe-area-inset-top);
 }

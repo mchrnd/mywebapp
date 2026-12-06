@@ -34,6 +34,9 @@ let currentCategory = 'all';
 let searchQuery = '';
 let currentSort = 'expiry-asc';
 let currentStatus = 'all';
+// 賞味期限をその場で編集中の食材ID（編集中は一覧の作り直しを止める）
+let editingExpiryId = null;
+let renderPending = false;
 
 // --- DOM要素 ---
 const itemListEl = document.getElementById('item-list');
@@ -266,6 +269,12 @@ function updateSummary() {
 function render() {
     updateSummary();
 
+    // 日付をその場で編集している間は、入力欄が消えないよう作り直しを後回しにする
+    if (editingExpiryId) {
+        renderPending = true;
+        return;
+    }
+
     let filtered = items.filter(item => {
         const matchesCategory = currentCategory === 'all' || item.category === currentCategory;
         const matchesSearch = item.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -343,7 +352,7 @@ function render() {
 
                 <div class="pt-2 border-t border-slate-100 flex items-center justify-between flex-wrap gap-2">
                     <div class="text-xs text-slate-500">
-                        賞味期限: <span class="font-semibold text-slate-700">${item.expiry}</span>
+                        賞味期限: <span class="expiry-date font-semibold text-slate-700" data-expiry-id="${item.id}" title="ダブルタップで日付を変更">${item.expiry}</span>
                     </div>
                     <div class="flex items-center gap-2 bg-slate-50 p-1 rounded-lg border border-slate-200">
                         <span class="text-xs font-semibold text-slate-500 pl-1">残数:</span>
@@ -399,6 +408,96 @@ window.deleteItem = async function(id) {
     await deleteDoc(docRef);
     showToast(`「${item ? item.name : '食材'}」を削除しました`, 'delete');
 };
+
+// --- 賞味期限のその場編集（ダブルタップ／ダブルクリック） ---
+function finishExpiryEdit() {
+    editingExpiryId = null;
+    if (renderPending) {
+        renderPending = false;
+        render();
+    }
+}
+
+function startExpiryEdit(span) {
+    const id = span.dataset.expiryId;
+    if (editingExpiryId) return; // すでに編集中（touchとdblclickの二重発火も防ぐ）
+    if (!currentUser || !itemsCollectionRef) {
+        showToast("ログインしてください", "delete");
+        return;
+    }
+    const item = items.find(i => i.id === id);
+    if (!item) return;
+
+    editingExpiryId = id;
+    const input = document.createElement('input');
+    input.type = 'date';
+    input.value = item.expiry;
+    input.className = 'px-2 py-1 border border-emerald-500 rounded-lg text-sm font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500';
+    span.replaceWith(input);
+
+    let closed = false;
+    const close = () => {
+        if (closed) return;
+        closed = true;
+        finishExpiryEdit();
+        // 編集中に作り直しがなかった場合も、入力欄を元の表示に戻す
+        if (input.isConnected) render();
+    };
+
+    input.addEventListener('change', async () => {
+        const value = input.value;
+        if (!value || value === item.expiry) return close();
+        try {
+            await updateDoc(doc(itemsCollectionRef, id), { expiry: value });
+            showToast(`「${item.name}」の期限を ${value} に変更しました`);
+        } catch (e) {
+            console.error("Expiry update error:", e);
+            showToast("期限を更新できませんでした", "delete");
+        }
+        close();
+    });
+    input.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') close();
+    });
+    // ピッカー表示中に一瞬フォーカスが外れても取り消さないよう、少し待ってから判定する
+    input.addEventListener('blur', () => {
+        setTimeout(() => {
+            if (document.activeElement !== input) close();
+        }, 300);
+    });
+
+    input.focus();
+    try { input.showPicker(); } catch (e) { /* 非対応ブラウザでは入力欄をタップして開く */ }
+}
+
+function setupExpiryDoubleTap() {
+    // マウス：ダブルクリック
+    itemListEl.addEventListener('dblclick', (e) => {
+        const span = e.target.closest('.expiry-date');
+        if (span) startExpiryEdit(span);
+    });
+
+    // タッチ：ダブルタップ（dblclickが届かない端末向け。二重に起動しても問題ない作り）
+    let lastTap = { id: null, time: 0, x: 0, y: 0 };
+    itemListEl.addEventListener('pointerup', (e) => {
+        if (e.pointerType === 'mouse') return;
+        const span = e.target.closest('.expiry-date');
+        if (!span) {
+            lastTap = { id: null, time: 0, x: 0, y: 0 };
+            return;
+        }
+        const id = span.dataset.expiryId;
+        const isDouble = lastTap.id === id
+            && e.timeStamp - lastTap.time < 400
+            && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 30;
+        if (isDouble) {
+            lastTap = { id: null, time: 0, x: 0, y: 0 };
+            startExpiryEdit(span);
+        } else {
+            lastTap = { id, time: e.timeStamp, x: e.clientX, y: e.clientY };
+        }
+    });
+}
 
 window.openEditModal = function(id) {
     const item = items.find(i => i.id === id);
@@ -506,6 +605,7 @@ function showToast(message, type = 'success') {
 // --- イベント設定 ---
 window.addEventListener('DOMContentLoaded', () => {
     initFirebase();
+    setupExpiryDoubleTap();
 
     searchInput.addEventListener('input', (e) => {
         searchQuery = e.target.value;
