@@ -418,9 +418,18 @@ function finishExpiryEdit() {
     }
 }
 
+// 編集中の入力欄。日付の文字の上に透明で重ねるので、ピッカーを閉じたあとに入力欄が見えることはない
+let expiryInput = null;
+
 function startExpiryEdit(span) {
     const id = span.dataset.expiryId;
-    if (editingExpiryId) return; // すでに編集中（touchとdblclickの二重発火も防ぐ）
+    if (editingExpiryId) {
+        // すでに編集中（touchとdblclickの二重発火）。同じ日付ならピッカーを開き直すだけ
+        if (editingExpiryId === id && expiryInput) {
+            try { expiryInput.showPicker(); } catch (e) { /* 何もしない */ }
+        }
+        return;
+    }
     if (!currentUser || !itemsCollectionRef) {
         showToast("ログインしてください", "delete");
         return;
@@ -432,30 +441,35 @@ function startExpiryEdit(span) {
     const input = document.createElement('input');
     input.type = 'date';
     input.value = item.expiry;
-    input.className = 'px-2 py-1 border border-emerald-500 rounded-lg text-sm font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500';
-    span.replaceWith(input);
+    input.setAttribute('aria-label', '賞味期限');
+    input.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;opacity:0;border:0;padding:0;margin:0;cursor:pointer;';
+    span.style.position = 'relative';
+    span.appendChild(input);
+    expiryInput = input;
 
     let closed = false;
     const close = () => {
         if (closed) return;
         closed = true;
+        input.remove();
+        span.style.position = '';
+        expiryInput = null;
         finishExpiryEdit();
-        // 編集中に作り直しがなかった場合も、入力欄を元の表示に戻す
-        if (input.isConnected) render();
     };
 
-    input.addEventListener('change', async () => {
+    input.addEventListener('change', () => {
         const value = input.value;
         if (!value || value === item.expiry) return close();
-        try {
-            await updateDoc(doc(itemsCollectionRef, id), { expiry: value });
-            showToast(`「${item.name}」の期限を ${value} に変更しました`);
-        } catch (e) {
-            console.error("Expiry update error:", e);
-            showToast("期限を更新できませんでした", "delete");
-        }
+        // 保存の完了は待たずに閉じる（表示は Firestore の更新通知で入れ替わる）
+        updateDoc(doc(itemsCollectionRef, id), { expiry: value })
+            .then(() => showToast(`「${item.name}」の期限を ${value} に変更しました`))
+            .catch((e) => {
+                console.error("Expiry update error:", e);
+                showToast("期限を更新できませんでした", "delete");
+            });
         close();
     });
+    input.addEventListener('cancel', close);
     input.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') close();
     });
